@@ -151,6 +151,71 @@ impl Fake {
     }
 }
 
+/// How long a dropped `Fake` waits for its calls still running before it kills them.
+const CALLS_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Drop for Fake {
+    /// Waits for the calls still running, then kills what is left, before the folder goes. A
+    /// test that kills chief mid-call (a pane's SIGTERM while the board lists `claude agents`)
+    /// leaves the call running in its own process group; removing the folder under it once left
+    /// fakes looping at full CPU for days.
+    fn drop(&mut self) {
+        let deadline = std::time::Instant::now() + CALLS_GRACE;
+        let mut killed = false;
+        loop {
+            let running = self.running_calls();
+            if running.is_empty() {
+                return;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline + std::time::Duration::from_secs(1) {
+                // Killed and still there: leave it rather than hang the test.
+                return;
+            }
+            if now >= deadline && !killed {
+                for pid in running {
+                    // SAFETY: a plain syscall on a pid `running_calls` just matched to this fake.
+                    // chief makes each call lead its own group, so the group holds the call's
+                    // children (a `.sh`'s commands) too.
+                    unsafe {
+                        if libc::getpgid(pid) == pid {
+                            libc::kill(-pid, libc::SIGKILL);
+                        }
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                }
+                killed = true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+impl Fake {
+    /// Calls of this fake still running. A pid from `calls/<n>.pid` counts only while `ps`
+    /// shows the process running this fake's own path: a finished call's pid may already belong
+    /// to someone else.
+    fn running_calls(&self) -> Vec<i32> {
+        let bin = self.bin().to_string_lossy().into_owned();
+        let Ok(entries) = std::fs::read_dir(self.dir.path().join("calls")) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".pid"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok()?.trim().parse().ok())
+            // SAFETY: probing a pid.
+            .filter(|&pid: &i32| unsafe { libc::kill(pid, 0) } == 0)
+            .filter(|pid| {
+                Command::new("ps")
+                    .args(["-o", "args=", "-p", &pid.to_string()])
+                    .output()
+                    .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&bin))
+            })
+            .collect()
+    }
+}
+
 /// A Claude Code account folder of its own (`CLAUDE_CONFIG_DIR`): its trust file, and canned
 /// `claude agents` output the fake serves under it.
 pub fn account(parent: &Path, name: &str) -> PathBuf {

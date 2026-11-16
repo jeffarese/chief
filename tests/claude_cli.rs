@@ -238,3 +238,73 @@ fn missing_binary_is_an_error() {
     let claude = Claude::new("/nonexistent/claude".into());
     assert!(claude.agents().is_err());
 }
+
+/// Starts `claude agents --json --all` the way a chief killed mid-call leaves it: in a process
+/// group of its own, orphaned (its parent gone). Returns the call's pid once it is running.
+fn orphaned_agents_call(fake: &Fake) -> i32 {
+    use std::os::unix::process::CommandExt;
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(r#""$0" agents --json --all >/dev/null 2>&1 &"#)
+        .arg(fake.bin())
+        .process_group(0)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fake.pid(0)
+}
+
+fn running(pid: i32) -> bool {
+    // SAFETY: probing a pid. The orphan's parent is init, which reaps it at once.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// A test that ends while a call it caused still runs (a pane SIGTERMed while the board lists
+/// sessions) must not remove the fake's folder under it: a fake that lost its folder mid-call once
+/// spun at full CPU for days. Dropping the fake waits for the call to finish first.
+#[test]
+fn a_dropped_fake_waits_for_its_running_calls() {
+    let fake = Fake::new();
+    fake.set("agents.sh", "sleep 0.5\n");
+    let dir = fake.dir.path().to_path_buf();
+    let pid = orphaned_agents_call(&fake);
+    assert!(running(pid));
+    drop(fake);
+    assert!(!running(pid), "the call outlived its fake");
+    assert!(!dir.exists());
+}
+
+/// A call that doesn't finish within the grace period is killed, with what it started, rather
+/// than left running in a removed folder or holding the test up.
+#[test]
+fn a_dropped_fake_kills_a_call_that_hangs() {
+    let fake = Fake::new();
+    fake.set("agents.sh", "sleep 60\n");
+    let dir = fake.dir.path().to_path_buf();
+    let pid = orphaned_agents_call(&fake);
+    let started = std::time::Instant::now();
+    drop(fake);
+    assert!(started.elapsed() < Duration::from_secs(4));
+    common::pty::wait_for("the hung call to die", || !running(pid));
+    assert!(!dir.exists());
+}
+
+/// A call that starts after its folder was removed exits rather than recreate the folder.
+#[test]
+fn a_fake_whose_folder_is_gone_exits_without_recreating_it() {
+    let fake = Fake::new();
+    let gone = fake.dir.path().join("removed");
+    let script =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-claude.sh"))
+            .unwrap();
+    // The fake writes beside `$0`: run its text with `$0` in a folder that no longer exists.
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .arg(gone.join("claude"))
+        .args(["agents", "--json", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!gone.exists(), "the fake recreated its removed folder");
+}

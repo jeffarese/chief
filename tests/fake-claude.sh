@@ -22,12 +22,20 @@
 # The same script stands in for `gh` (tests link it as `gh`; `pr list` has key `pr`), `tmux`
 # (a leading `-S <socket>`, as chief passes it, is skipped: `-S s new-window …` has key
 # `new-window`) and `agp` (`status --json` has key `status`).
+# A call can outlive its test: chief runs each one in a process group of its own, so killing chief
+# leaves the call running. `Fake`'s drop waits for the calls recorded in `calls/<n>.pid` before it
+# removes this folder; a call that starts after that, or finds the folder gone, exits 1 here
+# rather than recreate the folder (leaking it) or retry a create that can never succeed.
 dir=$(dirname "$0")
+[ -d "$dir" ] || exit 1
 mkdir -p "$dir/calls"
 # Numbers are taken with an exclusive create (noclobber), so calls running at once (chief lists
 # several accounts in parallel) never share one.
 n=$(ls "$dir/calls" | grep -c '^[0-9][0-9]*$')
-while ! (set -C; : > "$dir/calls/$n") 2>/dev/null; do n=$((n + 1)); done
+while ! (set -C; : > "$dir/calls/$n") 2>/dev/null; do
+  [ -d "$dir/calls" ] || exit 1
+  n=$((n + 1))
+done
 printf '%s\0' "$@" > "$dir/calls/$n"
 pwd > "$dir/calls/$n.cwd"
 echo $$ > "$dir/calls/$n.pid"
@@ -40,7 +48,10 @@ key=$(printf '%s' "$first" | sed 's/^-*//')
 count_file="$dir/$key.count"
 mkdir -p "$dir/$key.seq"
 k=$(( $(ls "$dir/$key.seq" | wc -l) + 1 ))
-while ! (set -C; : > "$dir/$key.seq/$k") 2>/dev/null; do k=$((k + 1)); done
+while ! (set -C; : > "$dir/$key.seq/$k") 2>/dev/null; do
+  [ -d "$dir/$key.seq" ] || exit 1
+  k=$((k + 1))
+done
 echo "$k" > "$count_file"
 
 [ -f "$dir/$key.sh" ] && . "$dir/$key.sh"
