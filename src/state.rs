@@ -155,6 +155,8 @@ impl HookKind {
 /// Everything the derivation looks at, taken from a `sessions` row plus a fresh `claude agents` row.
 #[derive(Debug, Clone, Default)]
 pub struct Facts<'a> {
+    /// A coordinator whose last message asks nothing (`asks_a_question`): rule 4 isn't for it.
+    pub reported_only: bool,
     pub resolved: bool,
     pub pending_permission: bool,
     /// `claude agents` state; None when there is no fresh snapshot for this session.
@@ -214,7 +216,10 @@ pub fn derive(facts: &Facts) -> Derived {
     if facts.limited {
         return Derived::group(Group::Limited);
     }
-    if facts.cc_state == Some("blocked") {
+    // Claude Code also blocks a turn whose last message lists things for the user to do. A
+    // coordinator's reports do that all the time (what a routine found still needs them)
+    // while asking nothing, so its ended turn waits only when that message asks.
+    if facts.cc_state == Some("blocked") && !facts.reported_only {
         return Derived::waiting(WaitingReason::Question);
     }
     // `cc_state` judges the task, not the process: a finished turn can stay "working" while the
@@ -238,6 +243,12 @@ pub fn derive(facts: &Facts) -> Derived {
         }
     }
     Derived::group(Group::Idle)
+}
+
+/// A message that ends by asking something, as Claude Code tells one: a question mark at its end.
+pub fn asks_a_question(text: &str) -> bool {
+    let text = text.trim_end();
+    text.ends_with(['?', '？']) && text.trim_end_matches(['?', '？']).trim_end().len() >= 4
 }
 
 /// Rule 3: the live process waits on the user in the middle of a turn, and nothing goes on until
@@ -786,6 +797,36 @@ mod tests {
             ..limited
         };
         assert_eq!(derive(&question).reason, Some(WaitingReason::Question));
+    }
+
+    #[test]
+    fn a_coordinator_that_only_reported_is_idle() {
+        // What `claude agents` showed live after a routine's report listed the user's open
+        // items: blocked, though the message asked nothing.
+        let reported = Facts {
+            reported_only: true,
+            cc_state: Some("blocked"),
+            cc_status: Some("idle"),
+            ..base()
+        };
+        assert_eq!(derive(&reported), Derived::group(Group::Idle));
+        // One whose message asked waits, as a thread does.
+        let asked = Facts {
+            reported_only: false,
+            ..reported.clone()
+        };
+        assert_eq!(derive(&asked).reason, Some(WaitingReason::Question));
+        // Stuck mid-turn (rule 3) it waits whatever it last said.
+        let asking = Facts {
+            cc_status: Some("waiting"),
+            ..reported.clone()
+        };
+        assert_eq!(derive(&asking).reason, Some(WaitingReason::Question));
+        let prompt = Facts {
+            pending_permission: true,
+            ..reported
+        };
+        assert_eq!(derive(&prompt).reason, Some(WaitingReason::Permission));
     }
 
     #[test]

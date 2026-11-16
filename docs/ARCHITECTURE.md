@@ -478,8 +478,9 @@ in every agp pool account but the project's own (§7 "Thread account").
   also sets `"timeout": 30` (seconds; the time budget is in §6). The coordinator's SessionStart
   and Stop entries have a second command, its watcher (§5 "Telling the coordinator"):
   `{"command": "<chief> hook watch --project <slug> --role coordinator", "asyncRewake": true,
-  "timeout": 86400, "rewakeSummary": "chief: a thread is waiting on you", "rewakeMessage":
-  "Message from chief (not a hook error):"}` (§1). Every file has `"permissions": {"deny":
+  "timeout": 86400, "rewakeSummary": "chief: news from your threads and routines", "rewakeMessage":
+  "Message from chief (not a hook error):"}` (§1; the summary names no kind of news, since the
+  watcher wakes for a routine's finding as well as a stuck thread). Every file has `"permissions": {"deny":
   ["RemoteTrigger", "Skill(schedule)"]}` (`generated::CLOUD_SCHEDULING_DENY`): Claude Code's
   `RemoteTrigger` tool creates scheduled tasks that run in Anthropic's cloud, and `/schedule`
   is the skill that drives it (Claude Code's docs; not tried live). A project's repeating work
@@ -854,7 +855,8 @@ Derivation, first match wins (inputs: the row plus the latest `claude agents` sn
 3a. `limit_note` set and no hook since `limited_since` (`registry::limited`) → **limited**: a
    usage limit stopped its turn (§5 "Limits and moves"). Claude Code blocks it too, but it waits
    on the clock or another account, not on the user, so it comes before rule 4.
-4. `cc_state = blocked` → **waiting**, reason `question`
+4. `cc_state = blocked` → **waiting**, reason `question`; a coordinator only when its last
+   message asks (below)
 5. `cc_status = busy`, or background work (below) → **working**, unless the process is gone
    (below)
 
@@ -863,6 +865,13 @@ on until they answer. `state::blocked` says so, and every re-derive keeps `block
 time it got stuck, kept while it stays stuck, NULL once it isn't (migration 17 sets it to
 `updated_at` for rows stuck then). Rule 4, a turn that ended on a question, isn't stuck: the
 coordinator's idle notice carries it.
+
+Claude Code also blocks a turn whose last message lists things for the user to do while asking
+nothing (seen live: `state: blocked`, `needs: "run chief down home && chief up home, then ask
+…"` after a coordinator relayed a routine's report with the user's open items). A coordinator's
+reports do that all the time, so rule 4 matches a coordinator only when its last message
+(`last_report`) ends with a question mark (`state::asks_a_question`, the rule the pane's status
+uses, §9); otherwise its ended turn is idle. Rule 3 holds for it as for any session.
 
 `cc_state` is Claude Code's judgment of the task (working, blocked, done), not of the process: in M2b
 a thread that had finished its turn stayed `working` / `idle` indefinitely (its job record never

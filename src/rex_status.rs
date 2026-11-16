@@ -23,7 +23,11 @@ pub fn enabled() -> bool {
 pub fn report(row: &SessionRow, since: i64) -> Vec<u8> {
     let group = Group::parse(&row.group_name).unwrap_or(Group::Idle);
     let replied = group == Group::Idle && row.last_report_at.is_some_and(|at| at > since);
-    let asks = replied && row.last_report.as_deref().is_some_and(asks_a_question);
+    let asks = replied
+        && row
+            .last_report
+            .as_deref()
+            .is_some_and(crate::state::asks_a_question);
     let state = match group {
         Group::Working => "working",
         Group::Waiting => "blocked",
@@ -54,12 +58,6 @@ pub fn report(row: &SessionRow, since: i64) -> Vec<u8> {
         fields.push(format!("msg={}", base64(&format!("{work} running"))));
     }
     format!("\x1b]7501;{}\x1b\\", fields.join(":")).into_bytes()
-}
-
-/// A message that ends by asking something, as Claude Code tells one: a question mark at its end.
-fn asks_a_question(text: &str) -> bool {
-    let text = text.trim_end();
-    text.ends_with(['?', '？']) && text.trim_end_matches(['?', '？']).trim_end().len() >= 4
 }
 
 /// Standard base64 with padding, as the protocol carries titles and messages.
@@ -229,7 +227,10 @@ mod tests {
         working.last_report = idle.last_report.clone();
         working.last_report_at = Some(2_000);
         assert!(text(report(&working, 1_000)).contains("state=working:"));
-        assert!(!asks_a_question("Ok?"), "too short to be a question");
+        assert!(
+            !crate::state::asks_a_question("Ok?"),
+            "too short to be a question"
+        );
     }
 
     #[test]

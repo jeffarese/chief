@@ -59,8 +59,10 @@ pub const CLOUD_SCHEDULING_DENY: [&str; 2] = ["RemoteTrigger", "Skill(schedule)"
 /// The coordinator's events that start its waiting watcher (§5 "Telling the coordinator"): its
 /// process starting, and each of its turns ending.
 const WATCH_EVENTS: [&str; 2] = ["SessionStart", "Stop"];
-/// What the user sees in the coordinator's session when the watcher wakes it.
-const WATCH_SUMMARY: &str = "chief: a thread is waiting on you";
+/// What the user sees in the coordinator's session when the watcher wakes it. It is fixed in
+/// the settings while the watcher wakes for four kinds of news, so it names none: "a thread is
+/// waiting on you" over a routine's finding had the coordinator report a thread nobody found.
+const WATCH_SUMMARY: &str = "chief: news from your threads and routines";
 /// What comes before the watcher's notice, in place of Claude Code's "Stop hook blocking error
 /// from command …".
 const WATCH_PREFIX: &str = "Message from chief (not a hook error):";
@@ -527,7 +529,7 @@ mod tests {
                     "command": "/bin/chief hook watch --project demo --role coordinator",
                     "asyncRewake": true,
                     "timeout": crate::waiting::WATCH_HOOK_TIMEOUT_SECS,
-                    "rewakeSummary": "chief: a thread is waiting on you",
+                    "rewakeSummary": "chief: news from your threads and routines",
                     "rewakeMessage": "Message from chief (not a hook error):",
                 }),
                 "{event}"

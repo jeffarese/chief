@@ -36,6 +36,11 @@ pub fn facts(row: &SessionRow) -> Facts<'_> {
         (None, None)
     };
     Facts {
+        reported_only: row.role == Role::Coordinator.as_str()
+            && !row
+                .last_report
+                .as_deref()
+                .is_some_and(state::asks_a_question),
         resolved: row.resolved,
         pending_permission: row.pending_permission,
         cc_state,
