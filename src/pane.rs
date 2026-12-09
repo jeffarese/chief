@@ -202,7 +202,12 @@ pub fn run(project: &str, on_quit: OnQuit) -> Result<()> {
         }
         // Even after a hangup (the user closed this block): a board beside nothing is no use.
         OnQuit::Board(board) => {
-            if let Err(e) = Rex::from_env().close_block(board) {
+            let closed = if crate::mux::herdr::board_pane(board).is_some() {
+                crate::mux::herdr::Herdr::for_close().close(board)
+            } else {
+                Rex::from_env().close_block(board)
+            };
+            if let Err(e) = closed {
                 let _ = writeln!(std::io::stdout(), "chief · the board stays open: {e:#}");
             }
         }

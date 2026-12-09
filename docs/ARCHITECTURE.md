@@ -1693,6 +1693,15 @@ any two terminals or splits work. `chief up` opens it for the user with the firs
    shell. No session is created, nothing is stored in `ui_state`, and no app has to switch or
    focus anything, so this works with several Rex apps connected. A failure here prints why and
    falls back to 3 (else 4), not to a new session.
+
+   Inside a herdr pane (`HERDR_ENV=1` and `HERDR_PANE_ID`, which herdr sets in each pane), on
+   a terminal, the same, checked before Rex (`src/mux/herdr.rs`, not a `Mux`: herdr only ever
+   gets the board beside the user's pane). `herdr pane list` finds a pane labelled
+   `chief-<slug> board` in this tab to reuse; else `herdr pane split <pane> --direction right
+   --ratio 0.68 --no-focus` opens one, `pane rename` labels it and `pane run` types `exec chief
+   board …` into its shell, so `q` on the board closes its pane. The board's id is
+   `herdr:<pane id>`, which tells `OnQuit::Board` (and `chief pane --board`) to close it with
+   `herdr pane close` rather than through Rex. `CHIEF_HERDR_BIN` overrides the binary.
 1. Rex, when `rex list --json` succeeds (installed, server running): the Rex session below.
 2. tmux, when `$TMUX` is set (chief runs inside tmux): a tmux window, below.
 3. Neither, on a terminal: the built-in layout (below), in this terminal: `up_with` returns

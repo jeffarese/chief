@@ -18,8 +18,8 @@ the Claude sessions behind them a replay. <code>scripts/demo/demo.sh</code> reco
 ## Requirements
 
 - macOS or Linux, Rust (stable), and Claude Code **2.1.316 or later** (`claude --version`).
-- Any terminal. Rex or tmux are optional: they let `chief up` open the two-pane layout for you
-  (see [The layout](#the-layout)).
+- Any terminal. herdr, Rex or tmux are optional: they let `chief up` open the two-pane layout for
+  you (see [The layout](#the-layout)).
 - `gh`, signed in, for pull request status on the board (optional).
 - [agp](https://github.com/jeffarese/agent-prism) (agent-prism), for threads that spread over
   your other Claude accounts and move when one hits a usage limit (optional, and each project
@@ -76,6 +76,8 @@ first that applies:
 
 - **Inside a Rex block**: right there. The board opens beside the block you ran `chief` in, and
   that block shows the conversation; `q` closes the board and gives you your shell back.
+- **Inside a herdr pane**: the same. The board opens in a split right of your pane, and your
+  pane shows the conversation; `q` on either closes the board.
 - **Rex**, when it is installed and its server is running: a Rex session `chief-<slug>`.
 - **tmux**, when you run `chief up` inside tmux: a new window `chief-<slug>` in your current
   session, the pane on the left and the board on the right.
