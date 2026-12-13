@@ -222,7 +222,8 @@ command = 'curl -s -H "Title: $CHIEF_TITLE" -H "Click: $CHIEF_URL" -d "$CHIEF_BO
 on = "attention"   # or "updates" to also get news that can wait
 ```
 
-It fires when a run says `attention` and when a thread is stuck on a permission prompt.
+It fires when a run says `attention`, when a thread is stuck on a permission prompt, and when a
+thread (a routine's run too) has been waiting on your answer for 3 minutes, once per wait.
 
 **Not only code.** A project with no repositories works in its own `workspace/` folder, so a
 project like `home` needs no setup: `chief init Home --goal "…"`, then talk to it.

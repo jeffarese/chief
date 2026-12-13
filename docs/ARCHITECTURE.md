@@ -2862,8 +2862,21 @@ looking, and never wait on anything (each is spawned and left):
   notification's title), `CHIEF_BODY` (the headline), `CHIEF_KIND` (`attention`, `update`,
   `permission`), `CHIEF_PROJECT` (the slug) and `CHIEF_URL` (the dashboard's page for it, when a
   server runs and the project's dashboard is on; else empty). It runs for a run's `attention`,
-  for a thread's permission prompt, and with `on = "updates"` for a run's `update`. chief ships
-  no service of its own: ntfy, Telegram, mail and the rest are a `curl` away.
+  for a thread's permission prompt, for a thread waiting on the user (below), and with
+  `on = "updates"` for a run's `update`. chief ships no service of its own: ntfy, Telegram, mail
+  and the rest are a `curl` away.
+- **A thread waiting on the user** (`waiting::push_waiting`, run by `chief serve` each tick for
+  a project with a push command): a turn that ended on a question, a routine's run's too, sits
+  on the board until someone looks, and a run that waits skips the routine's next runs. Its
+  Stop doesn't say whether it waits (Claude Code's `claude agents` does), so once a live
+  thread's turn has been quiet for `PUSH_AFTER_MS` (3 min: a question answered at once in the
+  pane needs no push), the server refreshes the project's rows and pushes each such thread
+  that is `waiting` for a reason other than a permission prompt (pushed by its hook already):
+  `attention`, `<project name> · <thread title>`, `Waiting on you: <what it asks>` (an open
+  AskUserQuestion, else its report's last paragraph) and the dashboard's conversation page.
+  `waiting_pushes` keeps the turn looked at (`since`: its last activity or report), so each
+  wait is pushed once and a quiet turn costs one listing; one found still working is looked
+  at again `PUSH_AFTER_MS` later. A quiet routine's runs (`notify = false`) are left out.
 
 ## 14. `chief serve` and the dashboard (`src/serve/`)
 

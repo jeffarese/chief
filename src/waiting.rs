@@ -10,11 +10,13 @@ use std::time::Duration;
 use anyhow::Result;
 use rusqlite::Connection;
 
+use crate::config::ProjectConfig;
 use crate::db::{self, Event, SessionRow};
 use crate::routines::{Finding, Verdict};
-use crate::state::{self, Role};
+use crate::state::{self, Group, Role};
 use crate::text::{local_hhmm, one_line};
-use crate::{hook, paths, registry};
+use crate::tools::ToolCtx;
+use crate::{hook, paths, push, registry};
 
 /// How long a thread is stuck before its coordinator hears of it: a prompt the user answers at
 /// once, watching that thread in the pane, needs no word from the coordinator.
@@ -235,6 +237,117 @@ fn live(t: &SessionRow) -> bool {
         && !t.resolved
         && t.cleaned_at.is_none()
         && t.removed_at.is_none()
+}
+
+/// How long a thread's turn is quiet before `chief serve` looks whether it waits on the user,
+/// and how long before it looks again at one it found still working: a question the user
+/// answers at once, watching the thread, needs no push.
+pub const PUSH_AFTER_MS: i64 = 3 * 60_000;
+/// Longest text of what a thread asks, in its push.
+const PUSH_CHARS: usize = 300;
+
+/// Where a thread's current quiet turn starts: its last activity or report, whichever is later.
+fn quiet_since(t: &SessionRow) -> i64 {
+    t.last_activity_at.max(t.last_report_at.unwrap_or(0))
+}
+
+/// The live threads to look at for a push (§13 "Reaching the user"): quiet for `PUSH_AFTER_MS`
+/// and not looked at since that turn began, or found still working `PUSH_AFTER_MS` ago. Whether
+/// one waits takes a fresh `claude agents`: a Stop alone doesn't say. A quiet routine's runs
+/// tell nobody.
+pub fn push_due<'a>(
+    conn: &Connection,
+    threads: &'a [SessionRow],
+    quiet: &[String],
+    now: i64,
+) -> Result<Vec<&'a SessionRow>> {
+    let mut due = Vec::new();
+    for t in threads {
+        if !live(t) || t.routine.as_ref().is_some_and(|r| quiet.contains(r)) {
+            continue;
+        }
+        let since = quiet_since(t);
+        if now - since < PUSH_AFTER_MS {
+            continue;
+        }
+        let again = match db::get_wait_look(conn, &t.name)? {
+            None => true,
+            Some(look) if look.since != since => true,
+            Some(look) => look.working && now - look.looked_at >= PUSH_AFTER_MS,
+        };
+        if again {
+            due.push(t);
+        }
+    }
+    Ok(due)
+}
+
+/// The push for a thread waiting on the user: its title, and what it asks (an open
+/// AskUserQuestion, else its report's last paragraph, where a turn puts its question).
+pub fn push_message(config: &ProjectConfig, t: &SessionRow, events: &[Event]) -> push::Message {
+    let label = t.title.as_deref().unwrap_or(&t.name);
+    let asked = asks(t, events)
+        .map(|(_, question, _)| question)
+        .or_else(|| {
+            t.last_report.as_deref().and_then(|r| {
+                r.rsplit("\n\n")
+                    .map(str::trim)
+                    .find(|p| !p.is_empty())
+                    .map(str::to_string)
+            })
+        });
+    push::Message {
+        kind: push::Kind::Attention,
+        title: format!("{} · {label}", config.name),
+        body: match asked {
+            Some(text) => format!("Waiting on you: {}", one_line(&text, PUSH_CHARS)),
+            None => "Waiting on you.".to_string(),
+        },
+        url: push::dashboard_url(config, &format!("#/t/{}/conversation", t.name)),
+    }
+}
+
+/// Pushes the user each thread that waits on them, once per wait (§13 "Reaching the user"):
+/// those `push_due` names, after a fresh listing says they wait. A permission prompt was
+/// pushed by its hook already. Nothing without a push command. Returns the threads pushed.
+pub fn push_waiting(ctx: &ToolCtx) -> Result<Vec<String>> {
+    if !push::wanted(ctx.config, push::Kind::Attention) {
+        return Ok(Vec::new());
+    }
+    let slug = ctx.config.slug.as_str();
+    let now = (ctx.now)();
+    let quiet = crate::routines::quiet(ctx.conn, slug)?;
+    let threads = db::list_sessions(ctx.conn, slug, Some(Role::Thread))?;
+    let due: Vec<String> = push_due(ctx.conn, &threads, &quiet, now)?
+        .into_iter()
+        .map(|t| t.name.clone())
+        .collect();
+    if due.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::tools::refresh(ctx)?;
+    let mut pushed = Vec::new();
+    for t in db::list_sessions(ctx.conn, slug, Some(Role::Thread))?
+        .iter()
+        .filter(|t| due.contains(&t.name))
+    {
+        let group = Group::parse(&t.group_name);
+        let mut look = db::WaitLook {
+            since: quiet_since(t),
+            looked_at: now,
+            working: group == Some(Group::Working),
+            pushed_at: None,
+        };
+        if group == Some(Group::Waiting) && t.waiting_reason.as_deref() != Some("permission") {
+            let events = db::session_events(ctx.conn, &t.name, EVENTS_READ)?;
+            if push::send(ctx.config, &push_message(ctx.config, t, &events)) {
+                look.pushed_at = Some(now);
+                pushed.push(t.name.clone());
+            }
+        }
+        db::set_wait_look(ctx.conn, &t.name, &look)?;
+    }
+    Ok(pushed)
 }
 
 /// `- <name> "<title>" · moved from PB2 to PB4 after the 5-hour limit at 03:39`.
@@ -996,5 +1109,92 @@ mod tests {
         assert_eq!(watch(&conn, &w).unwrap(), None);
         // At 1 s, 11 s and 21 s.
         assert_eq!(synced.get(), 3);
+    }
+
+    #[test]
+    fn a_thread_quiet_for_a_while_is_looked_at_once_per_turn() {
+        let (_dir, conn) = setup();
+        let min = 60_000;
+        let mut quiet = thread("p-quiet-1");
+        quiet.last_activity_at = 0;
+        let mut busy = thread("p-busy-2");
+        busy.last_activity_at = 9 * min;
+        let mut done = thread("p-done-3");
+        done.resolved = true;
+        let mut routine = thread("p-run-4");
+        routine.routine = Some("hush".into());
+        let threads = [quiet, busy, done, routine];
+        let names = |due: Vec<&SessionRow>| due.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+        let now = 10 * min;
+        // Quiet for 10 minutes: due; quiet for 1: not yet; resolved, or a quiet routine's run: never.
+        assert_eq!(
+            names(push_due(&conn, &threads, &["hush".into()], now).unwrap()),
+            ["p-quiet-1"]
+        );
+
+        // Looked at and found waiting (or idle): not again for that turn.
+        let look = db::WaitLook {
+            since: 0,
+            looked_at: now,
+            working: false,
+            pushed_at: Some(now),
+        };
+        db::set_wait_look(&conn, "p-quiet-1", &look).unwrap();
+        assert_eq!(db::get_wait_look(&conn, "p-quiet-1").unwrap(), Some(look));
+        assert_eq!(
+            names(push_due(&conn, &threads[..1], &[], now + 60 * min).unwrap()),
+            Vec::<String>::new()
+        );
+        // A new turn (a report after the look) is a new wait.
+        let mut answered = threads[0].clone();
+        answered.last_report_at = Some(now + min);
+        assert_eq!(
+            names(push_due(&conn, &[answered], &[], now + 5 * min).unwrap()),
+            ["p-quiet-1"]
+        );
+
+        // Found still working: looked at again once `PUSH_AFTER_MS` has passed.
+        let working = db::WaitLook {
+            since: 0,
+            looked_at: now,
+            working: true,
+            pushed_at: None,
+        };
+        db::set_wait_look(&conn, "p-quiet-1", &working).unwrap();
+        assert!(
+            push_due(&conn, &threads[..1], &[], now + min)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            names(push_due(&conn, &threads[..1], &[], now + 3 * min).unwrap()),
+            ["p-quiet-1"]
+        );
+    }
+
+    #[test]
+    fn a_push_says_what_the_thread_asks() {
+        let config = ProjectConfig::new("Health", "health", None, vec![]);
+        let mut t = thread("health-run-7ee2");
+        t.title = Some("Quirónsalud downloads".into());
+        t.group_name = "waiting".into();
+        t.waiting_reason = Some("question".into());
+        t.last_report =
+            Some("Nothing new.\n\nIf you drop them, tell me\nand I mark the rows.\n\n".into());
+        let m = push_message(&config, &t, &[]);
+        assert_eq!(m.kind, push::Kind::Attention);
+        assert_eq!(m.title, "Health · Quirónsalud downloads");
+        assert_eq!(
+            m.body,
+            "Waiting on you: If you drop them, tell me and I mark the rows."
+        );
+        // An open AskUserQuestion is what it asks.
+        let open = [event("PreToolUse", "AskUserQuestion: Drop the USB rows?")];
+        assert_eq!(
+            push_message(&config, &t, &open).body,
+            "Waiting on you: Drop the USB rows?"
+        );
+        t.last_report = None;
+        assert_eq!(push_message(&config, &t, &[]).body, "Waiting on you.");
     }
 }

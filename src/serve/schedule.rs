@@ -1,13 +1,13 @@
 //! The routine scheduler inside `chief serve` (ARCHITECTURE §13 "Firing").
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
 use super::{TICK, log};
 use crate::routines::{self, Outcome};
-use crate::{db, paths, tools};
+use crate::{db, paths, tools, waiting};
 
 /// Looks for due routines every `TICK`, for as long as the server runs. A look that fails is
 /// logged and the next one tries again.
@@ -46,6 +46,9 @@ pub struct Scheduler {
     /// awake for: each report gets one wake, so a coordinator that can't be told doesn't come
     /// back every hour forever. Forgotten when the server restarts, which costs one more wake.
     woken: HashSet<(String, i64)>,
+    /// The last error pushing a project's waiting threads, said once until it changes: it would
+    /// come back every tick.
+    push_errors: HashMap<String, String>,
 }
 
 impl Scheduler {
@@ -62,6 +65,7 @@ impl Scheduler {
             if !routines::due(&conn, &slug, db::now_ms())?.is_empty() {
                 fire(&slug, say);
             }
+            self.push_waiting(&slug, say);
             let unheard: Vec<(String, i64)> = routines::unheard(&conn, &slug, db::now_ms())?
                 .into_iter()
                 .filter(|run| !self.woken.contains(run))
@@ -82,6 +86,31 @@ impl Scheduler {
             self.woken.extend(unheard);
         }
         Ok(())
+    }
+}
+
+impl Scheduler {
+    /// Pushes the user a project's threads that wait on them (§13 "Reaching the user").
+    fn push_waiting(&mut self, slug: &str, say: &mut dyn FnMut(String)) {
+        match tools::with_project(slug, waiting::push_waiting) {
+            Ok(pushed) => {
+                self.push_errors.remove(slug);
+                for thread in pushed {
+                    say(format!(
+                        "{slug}: pushed the user that {thread} waits on them"
+                    ));
+                }
+            }
+            Err(e) => {
+                let e = format!("{e:#}");
+                if self.push_errors.get(slug) != Some(&e) {
+                    say(format!(
+                        "{slug}: couldn't look for threads waiting on the user: {e}"
+                    ));
+                    self.push_errors.insert(slug.to_string(), e);
+                }
+            }
+        }
     }
 }
 

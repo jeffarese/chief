@@ -267,6 +267,16 @@ CREATE TABLE ui_state (
      ALTER TABLE routine_outcomes ADD COLUMN run INTEGER;
      ALTER TABLE routine_outcomes ADD COLUMN told_at INTEGER;
      UPDATE routine_outcomes SET told_at = ts WHERE thread IS NULL;",
+    // A thread waiting on the user is pushed to them once per wait (§13 "Reaching the user"):
+    // which quiet turn the server looked at, whether the thread still worked then, and whether
+    // it was pushed.
+    "CREATE TABLE waiting_pushes (
+       session_name TEXT PRIMARY KEY,
+       since        INTEGER NOT NULL,
+       looked_at    INTEGER NOT NULL,
+       working      INTEGER NOT NULL DEFAULT 0,
+       pushed_at    INTEGER
+     );",
 ];
 
 /// A cleanup claim older than this was left by a process that died mid-cleanup.
@@ -1374,6 +1384,53 @@ pub fn set_rex_session(conn: &Connection, project_slug: &str, id: Option<&str>) 
     Ok(())
 }
 
+/// What `chief serve` last found of a thread's quiet turn (§13 "Reaching the user").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitLook {
+    /// The turn looked at: the thread's last activity or report then.
+    pub since: i64,
+    pub looked_at: i64,
+    /// It still worked then, so it is looked at again.
+    pub working: bool,
+    pub pushed_at: Option<i64>,
+}
+
+pub fn get_wait_look(conn: &Connection, session_name: &str) -> Result<Option<WaitLook>> {
+    Ok(conn
+        .query_row(
+            "SELECT since, looked_at, working, pushed_at FROM waiting_pushes
+             WHERE session_name = ?1",
+            params![session_name],
+            |r| {
+                Ok(WaitLook {
+                    since: r.get(0)?,
+                    looked_at: r.get(1)?,
+                    working: r.get(2)?,
+                    pushed_at: r.get(3)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+pub fn set_wait_look(conn: &Connection, session_name: &str, look: &WaitLook) -> Result<()> {
+    conn.execute(
+        "INSERT INTO waiting_pushes (session_name, since, looked_at, working, pushed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(session_name) DO UPDATE SET since = excluded.since,
+           looked_at = excluded.looked_at, working = excluded.working,
+           pushed_at = excluded.pushed_at",
+        params![
+            session_name,
+            look.since,
+            look.looked_at,
+            look.working,
+            look.pushed_at
+        ],
+    )?;
+    Ok(())
+}
+
 /// The tmux window `chief up` opened for the project (`<window id> <server pid> <socket>`), if
 /// it stored one.
 pub fn get_tmux_window(conn: &Connection, project_slug: &str) -> Result<Option<String>> {
@@ -1484,10 +1541,11 @@ mod tests {
                 "routines",
                 "sessions",
                 "teammates",
-                "ui_state"
+                "ui_state",
+                "waiting_pushes"
             ]
         );
-        assert_eq!(MIGRATIONS.len(), 21);
+        assert_eq!(MIGRATIONS.len(), 22);
         drop(conn);
         // Reopening is a no-op migration.
         let conn = open(&dir.path().join("nested/chief.db")).unwrap();
