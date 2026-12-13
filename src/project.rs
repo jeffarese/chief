@@ -13,6 +13,8 @@ use crate::claude::{
 use crate::config::{ProjectConfig, Repo};
 use crate::db::{self, SessionRow};
 use crate::layout::{self, Closed, Opened};
+use crate::mux::hc::Hc;
+use crate::mux::herdr::Herdr;
 use crate::mux::rex::Rex;
 use crate::mux::tmux::Tmux;
 use crate::mux::{BlockRef, Mux, SessionRef, kill_on_error};
@@ -324,9 +326,9 @@ pub enum CoordinatorAction {
     Running,
 }
 
-/// Starts or respawns the coordinator, then opens the layout (§9): in a Rex block, the board
-/// beside it and the conversation right here; else a Rex session when its server runs, else a
-/// tmux window when this runs inside tmux, else chief draws both in this terminal, else it
+/// Starts or respawns the coordinator, then opens the layout (§9): in a herdr pane, a Herdr
+/// terminal or a Rex block, the board beside it and the conversation right here; else a Rex session when its
+/// server runs, else a tmux window when this runs inside tmux, else chief draws both in this terminal, else it
 /// prints the two commands to run side by side.
 pub fn up(slug: &str, choice: LayoutChoice) -> Result<()> {
     match up_with(slug, choice, &mut print_note)? {
@@ -343,10 +345,11 @@ pub fn up(slug: &str, choice: LayoutChoice) -> Result<()> {
 /// Which layout `up` opens (§9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LayoutChoice {
-    /// Rex, tmux, then the built-in layout, as they apply.
+    /// Beside a herdr pane or Herdr terminal, else Rex, tmux, then the built-in layout, as they
+    /// apply.
     #[default]
     Auto,
-    /// The built-in layout, even where Rex or tmux would do.
+    /// The built-in layout, even where herdr, Herdr, Rex or tmux would do.
     Builtin,
 }
 
@@ -375,7 +378,8 @@ pub fn print_note(note: Note) {
 /// Where `up` put the layout (§9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Where {
-    /// The board beside this Rex block: the caller runs the pane in this terminal.
+    /// The board beside this herdr pane, Herdr terminal or Rex block: the caller runs the pane in
+    /// this terminal.
     Here {
         board: BlockRef,
     },
@@ -469,7 +473,8 @@ pub fn up_with(slug: &str, choice: LayoutChoice, note: &mut dyn FnMut(Note)) -> 
     })
 }
 
-/// The first of a Rex block, a Rex session and a tmux window that opens (§9), else `Manual`.
+/// The first of a herdr pane, a Herdr terminal, a Rex block, a Rex session and a tmux window
+/// that opens (§9), else `Manual`.
 fn open_layout(
     slug: &str,
     (dir, exe, env): (&Path, &Path, &[(String, String)]),
@@ -493,6 +498,46 @@ fn open_layout(
         Opened::Created => kill_on_error(mux, &opened.session, stored),
         _ => stored,
     };
+    // In a herdr pane on a terminal: the board beside it, as in a Rex block.
+    if let Some(herdr) = Herdr::here().filter(|_| terminal) {
+        return Ok(match herdr.open_beside(slug, (dir, exe, env)) {
+            Ok((board, opened)) => {
+                let verb = match opened {
+                    Opened::Created | Opened::Repaired => "opened",
+                    Opened::Reused => "already open",
+                };
+                note(Note::Did(format!("Board {verb} beside this herdr pane.")));
+                Where::Here { board }
+            }
+            Err(e) => {
+                note(Note::Info(format!(
+                    "No board beside this herdr pane: {e:#}"
+                )));
+                Where::Manual
+            }
+        });
+    }
+    // In a Herdr app terminal on a terminal: the board as another terminal of its tab.
+    if let Some(hc) = Hc::here().filter(|_| terminal) {
+        return Ok(match hc.open_beside(slug, (dir, exe, env)) {
+            Ok((board, opened)) => {
+                let verb = match opened {
+                    Opened::Created | Opened::Repaired => "opened",
+                    Opened::Reused => "already open",
+                };
+                note(Note::Did(format!(
+                    "Board {verb} beside this Herdr terminal."
+                )));
+                Where::Here { board }
+            }
+            Err(e) => {
+                note(Note::Info(format!(
+                    "No board beside this Herdr terminal: {e:#}"
+                )));
+                Where::Manual
+            }
+        });
+    }
     // In a Rex block on a terminal: nothing opens elsewhere (and no app needs to switch).
     if let Some((session, here)) = Rex::here().filter(|_| terminal) {
         let beside = rex

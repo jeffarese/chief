@@ -42,8 +42,8 @@ enum Command {
     /// Start or revive the coordinator and open the layout
     Up {
         slug: String,
-        /// builtin: draw the conversation and the board in this terminal, even where Rex or
-        /// tmux would open them
+        /// builtin: draw the conversation and the board in this terminal, even where herdr, Herdr,
+        /// Rex or tmux would open them
         #[arg(long, value_enum, default_value_t = UpLayout::Auto)]
         layout: UpLayout,
     },
@@ -233,7 +233,7 @@ enum ServeAction {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum UpLayout {
-    /// Rex, tmux, else the built-in layout
+    /// Beside this herdr pane or Herdr terminal, else Rex, tmux, else the built-in layout
     Auto,
     Builtin,
 }

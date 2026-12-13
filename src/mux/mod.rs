@@ -1,5 +1,8 @@
-//! Terminal multiplexer access (ARCHITECTURE §9): Rex, and tmux behind the same trait.
+//! Terminal multiplexer access (ARCHITECTURE §9): Rex, and tmux behind the same trait; herdr and
+//! the Herdr app (hc) only for the board beside the user's pane.
 
+pub mod hc;
+pub mod herdr;
 pub mod rex;
 pub mod tmux;
 
