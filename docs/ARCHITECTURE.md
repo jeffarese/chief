@@ -229,6 +229,7 @@ coordinator's tools work the same with it stopped. One binary:
 | `chief mcp --project <slug>` | Claude Code (coordinator's MCP config) | Coordinator tools over stdio |
 | `chief mcp --project <slug> --routine <name>` | Claude Code (a routine run's MCP config) | That routine's run tools over stdio: `record_value`, `report_outcome` (§13) |
 | `chief status [<slug>]` | you | Print the board as text (debugging, scripting) |
+| `chief show <slug> [<thread>]` | the Herdr agent sidebar, you | Show a thread (else the coordinator) in the pane, as the board's Show does (§9) |
 | `chief gc [<slug>] [--dry-run]` | you | Refresh PRs, then clean up every resolved thread that loses nothing (§12) |
 | `chief clean <slug> <thread> [--discard] [--yes]` | you | Clean up one resolved thread; `--discard` throws away unsaved work after confirming (§12) |
 | `chief routine list\|add\|show\|run\|approve\|pause\|resume\|rm <slug> …` | you | A project's routines (§13). `add` takes `--prompt`, `--command` (with `--timeout`) or both; `show` prints one with how it stands, what it found, its command's 10 latest runs and what the last printed; `run` waits for a command and prints its output; `approve` is the user's yes to a command the coordinator wrote (§13 "Approval") |
@@ -1722,6 +1723,21 @@ any two terminals or splits work. `chief up` opens it for the user with the firs
    with its own). `--rm` removes it when the board ends, so `q` on it closes its pane. The
    board's id is `hc:<address>`, which `OnQuit::Board` ends with `hc kill`. `CHIEF_HC_BIN`
    overrides the binary.
+
+   For the app's agent sidebar, which lists every terminal, both terminals say what they are, so
+   it can show a project as one row with its live sessions under it rather than a shell and a
+   Claude row. `chief up` labels its own terminal `chief.pane=<slug>` while the pane runs
+   (`label` with an empty value removes it after). The board, as `chief board` in a Herdr
+   terminal (not the built-in layout's), keeps `chief.state` on its own terminal
+   (`src/board/sidebar.rs`): JSON with `v` (1), `slug`, `name`, `bin` (its executable),
+   `home` (`CHIEF_HOME`), `showing` (`pane_target`, null for the coordinator) and `sessions`:
+   the coordinator and the threads in Waiting or Working (§10), at most 12, each with `name`,
+   `title`, `state` (`waiting` or `working`) and `coordinator`. A thread of its own writes it
+   after a refresh that changed it, and every minute anyway; the board never waits on hc, and a
+   failed write only leaves the sidebar behind. A click on a session there runs
+   `<bin> show <slug> [<name>]` (through `hc run` on that machine), which does what the board's
+   Show does: sets `pane_target` (a thread of the project, else the coordinator) and signals
+   the pane (`request_switch`).
 1. Rex, when `rex list --json` succeeds (installed, server running): the Rex session below.
 2. tmux, when `$TMUX` is set (chief runs inside tmux): a tmux window, below.
 3. Neither, on a terminal: the built-in layout (below), in this terminal: `up_with` returns

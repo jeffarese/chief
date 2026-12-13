@@ -13,7 +13,7 @@ use crate::claude::{
 use crate::config::{ProjectConfig, Repo};
 use crate::db::{self, SessionRow};
 use crate::layout::{self, Closed, Opened};
-use crate::mux::hc::Hc;
+use crate::mux::hc::{self, Hc};
 use crate::mux::herdr::Herdr;
 use crate::mux::rex::Rex;
 use crate::mux::tmux::Tmux;
@@ -332,7 +332,18 @@ pub enum CoordinatorAction {
 /// prints the two commands to run side by side.
 pub fn up(slug: &str, choice: LayoutChoice) -> Result<()> {
     match up_with(slug, choice, &mut print_note)? {
-        Where::Here { board } => crate::pane::run(slug, crate::pane::OnQuit::Board(board)),
+        Where::Here { board } => {
+            // Beside a board in a Herdr tab, this terminal is the project's conversation: the
+            // agent sidebar shows the two as one row (§9).
+            let marked = hc::board_terminal(&board)
+                .and_then(|_| Hc::here())
+                .filter(|here| here.label(&[(hc::PANE, slug)]).is_ok());
+            let result = crate::pane::run(slug, crate::pane::OnQuit::Board(board));
+            if let Some(here) = marked {
+                let _ = here.label(&[(hc::PANE, "")]);
+            }
+            result
+        }
         Where::Builtin => run_builtin(slug),
         Where::Manual => {
             print_manual_layout(slug);

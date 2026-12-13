@@ -79,7 +79,9 @@ first that applies:
 - **Inside a herdr pane**: the same. The board opens in a split right of your pane, and your
   pane shows the conversation; `q` on either closes the board.
 - **Inside a terminal of the Herdr app**: the same. The board starts as another terminal of
-  your tab, and your terminal shows the conversation; `q` on either closes the board.
+  your tab, and your terminal shows the conversation; `q` on either closes the board. Both
+  terminals carry labels (`chief.pane`, `chief.board`, `chief.state`) that let an agent
+  sidebar show the project as one row, with the threads that wait on you or work under it.
 - **Rex**, when it is installed and its server is running: a Rex session `chief-<slug>`.
 - **tmux**, when you run `chief up` inside tmux: a new window `chief-<slug>` in your current
   session, the pane on the left and the board on the right.
@@ -367,6 +369,7 @@ readable.
 | `chief pane --project <slug>` | The left pane on its own, for a layout of your own |
 | `chief board --project <slug>` | The board on its own |
 | `chief status [<slug>]` | The board as text |
+| `chief show <slug> [<thread>]` | Show a thread in the conversation pane (the coordinator with no thread) |
 | `chief clean <slug> <thread> [--discard] [--yes]` | Clean up one resolved thread |
 | `chief gc [<slug>] [--dry-run]` | Clean up every resolved thread that loses nothing |
 | `chief routine list\|add\|show\|run\|approve\|pause\|resume\|rm <slug> …` | The project's routines |

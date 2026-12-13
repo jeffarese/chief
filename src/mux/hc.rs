@@ -21,6 +21,12 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 const PREFIX: &str = "hc:";
 /// The label that marks a terminal as a project's board; its value is the project's slug.
 const BOARD: &str = "chief.board";
+/// The label that marks the terminal `chief up` shows the conversation in; its value is the
+/// project's slug. With the board's, it lets the agent sidebar show a project as one row.
+pub const PANE: &str = "chief.pane";
+/// The label on a board's terminal with what the agent sidebar shows of the project
+/// (`board::sidebar`).
+pub const STATE: &str = "chief.state";
 /// The labels that put a terminal in a Herdr space and tab.
 const SPACE: &str = "herdr.space";
 const TAB: &str = "herdr.tab";
@@ -191,6 +197,14 @@ impl Hc {
         ))
     }
 
+    /// Sets labels on this terminal; an empty value removes one.
+    pub fn label(&self, pairs: &[(&str, &str)]) -> Result<()> {
+        let pairs: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut args = vec!["label", "--json", self.terminal.as_str()];
+        args.extend(pairs.iter().map(String::as_str));
+        self.run(&args).map(|_| ())
+    }
+
     /// Ends a board's terminal; one already gone is fine.
     pub fn close(&self, board: &BlockRef) -> Result<()> {
         let Some(terminal) = board_terminal(board) else {
@@ -320,6 +334,23 @@ mod tests {
             .open_beside("home", (Path::new("/p"), Path::new("/c"), &[]))
             .unwrap_err();
         assert!(format!("{err:#}").contains("in no Herdr tab"), "{err:#}");
+    }
+
+    #[test]
+    fn labels_go_on_this_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = hc(fake(dir.path()), "t5");
+        h.label(&[(PANE, "home")]).unwrap();
+        h.label(&[(STATE, r#"{"v":1,"title":"a = b"}"#)]).unwrap();
+        h.label(&[(PANE, "")]).unwrap();
+        assert_eq!(
+            log(dir.path()),
+            [
+                "label --json t5 chief.pane=home",
+                r#"label --json t5 chief.state={"v":1,"title":"a = b"}"#,
+                "label --json t5 chief.pane=",
+            ]
+        );
     }
 
     #[test]

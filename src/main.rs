@@ -92,6 +92,8 @@ enum Command {
     },
     /// Print a project's board as text
     Status { slug: Option<String> },
+    /// Show a thread in the project's pane, as the board does; the coordinator with no name
+    Show { slug: String, name: Option<String> },
     /// Refresh PRs, then clean up every resolved thread that loses nothing (worktree, branch,
     /// session)
     Gc {
@@ -372,6 +374,7 @@ fn main() -> Result<()> {
         }
         Command::Mcp { project, routine } => chief::mcp::run(&project, routine.as_deref()),
         Command::Status { slug } => chief::project::status(slug.as_deref()),
+        Command::Show { slug, name } => chief::pane::show(&slug, name.as_deref()),
         Command::Gc { slug, dry_run } => chief::cleanup::run_gc(slug.as_deref(), dry_run),
         Command::Clean {
             slug,

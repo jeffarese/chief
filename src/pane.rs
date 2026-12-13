@@ -739,6 +739,26 @@ impl Drop for Tty {
 /// when the pane already shows the target or when no pane is recorded. A recorded pid whose start time
 /// no longer matches belongs to a pane that is gone, and may be another process's by now: it is
 /// never signalled, and the record is cleared.
+/// `chief show`: the board's Show from outside it (the Herdr agent sidebar, §9). A thread of the
+/// project by name, else the coordinator.
+pub fn show(project: &str, name: Option<&str>) -> Result<()> {
+    let conn = db::open(&paths::db())?;
+    if db::project_dir(&conn, project)?.is_none() {
+        bail!("no chief project {project:?}");
+    }
+    let target = match name.filter(|n| *n != names::coordinator_name(project)) {
+        Some(name) => match db::get_session(&conn, name)? {
+            Some(row) if row.project_slug == project && row.role == Role::Thread.as_str() => {
+                Some(name)
+            }
+            _ => bail!("no thread {name:?} in {project}"),
+        },
+        None => None,
+    };
+    db::set_pane_target(&conn, project, target)?;
+    request_switch(&conn, project)
+}
+
 pub fn request_switch(conn: &Connection, project: &str) -> Result<()> {
     let showing = db::get_pane_showing(conn, project)?;
     let target =

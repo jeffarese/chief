@@ -345,6 +345,11 @@ fn up_in_a_herdr_terminal_shows_the_conversation_there() {
     assert!(run.ends_with("board --project demo"), "{run}");
     assert!(home.rex.calls_of("run").is_empty(), "nothing in Rex");
     assert!(home.rex.calls_of("new").is_empty(), "nothing in Rex");
+    assert_eq!(
+        hc.calls_of("label"),
+        [vec!["label", "--json", "t5", "chief.pane=demo"]],
+        "this terminal is marked as the conversation"
+    );
 
     wait_for("left", || pane.says("close chief and its board"));
     std::thread::sleep(Duration::from_millis(400));
@@ -356,6 +361,46 @@ fn up_in_a_herdr_terminal_shows_the_conversation_there() {
         [vec!["kill", "t9", "--json"]],
         "only the board ended"
     );
+    assert_eq!(
+        hc.calls_of("label")
+            .last()
+            .map(|call| call.join(" "))
+            .as_deref(),
+        Some("label --json t5 chief.pane="),
+        "and the mark goes with it"
+    );
+}
+
+#[test]
+fn show_points_the_pane_at_a_thread_or_back_at_the_coordinator() {
+    let home = Home::new();
+    let conn = home.db();
+    home.register("demo");
+    db::insert_session(&conn, &SessionRow::new(THREAD, "demo", Role::Thread, 1)).unwrap();
+
+    let out = home.run(&["show", "demo", THREAD], "");
+    assert!(out.status.success(), "{}", common::stderr(&out));
+    assert_eq!(
+        db::get_pane_target(&conn, "demo").unwrap().as_deref(),
+        Some(THREAD)
+    );
+    let out = home.run(&["show", "demo", COORD], "");
+    assert!(out.status.success(), "{}", common::stderr(&out));
+    assert_eq!(db::get_pane_target(&conn, "demo").unwrap(), None);
+
+    home.run(&["show", "demo", THREAD], "");
+    let out = home.run(&["show", "demo"], "");
+    assert!(out.status.success(), "{}", common::stderr(&out));
+    assert_eq!(db::get_pane_target(&conn, "demo").unwrap(), None);
+
+    let out = home.run(&["show", "demo", "other-b-2222"], "");
+    assert!(!out.status.success());
+    assert!(
+        common::stderr(&out).contains("no thread \"other-b-2222\" in demo"),
+        "{}",
+        common::stderr(&out)
+    );
+    assert_eq!(db::get_pane_target(&conn, "demo").unwrap(), None);
 }
 
 /// Ctrl+Q while Claude has the keys quits at once, in the user's own Rex block: attach is ended

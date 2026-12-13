@@ -7,6 +7,7 @@ pub mod jobs;
 pub mod refresh;
 pub mod report;
 pub mod settings;
+pub mod sidebar;
 pub mod ui;
 
 use std::io::IsTerminal;
@@ -20,6 +21,7 @@ use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 
 use crate::config::ProjectConfig;
+use crate::mux::hc::Hc;
 use crate::text::shell_quote;
 use crate::{db, pane, paths, tui};
 
@@ -40,6 +42,8 @@ pub struct Board {
     rx: mpsc::Receiver<Msg>,
     shows: mpsc::Sender<Option<String>>,
     refresher: refresh::Refresher,
+    /// In a Herdr terminal, what keeps the agent sidebar's label (`sidebar`).
+    sidebar: Option<sidebar::Publisher>,
 }
 
 impl Board {
@@ -75,6 +79,7 @@ impl Board {
             rx,
             shows,
             refresher,
+            sidebar: None,
         })
     }
 
@@ -103,8 +108,13 @@ impl Board {
 
     /// Applies what the workers sent since the last call.
     pub fn take_messages(&mut self) {
+        let mut rows = false;
         while let Ok(msg) = self.rx.try_recv() {
+            rows |= matches!(msg, Msg::Rows(_));
             self.app.apply(msg);
+        }
+        if rows && let Some(sidebar) = &mut self.sidebar {
+            sidebar.publish(&self.app);
         }
     }
 }
@@ -114,6 +124,9 @@ pub fn run(project: &str) -> Result<()> {
         bail!("chief board needs a terminal");
     }
     let mut board = Board::open(project)?;
+    // As a terminal of a Herdr tab (`chief up` there), it tells the agent sidebar how the
+    // project stands. The built-in layout's board runs in the pane's terminal, and says nothing.
+    board.sidebar = Hc::here().map(sidebar::Publisher::spawn);
     let mut terminal = tui::init()?;
     let result = event_loop(&mut terminal, &mut board);
     tui::restore();
