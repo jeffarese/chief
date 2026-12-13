@@ -78,6 +78,8 @@ first that applies:
   that block shows the conversation; `q` closes the board and gives you your shell back.
 - **Inside a herdr pane**: the same. The board opens in a split right of your pane, and your
   pane shows the conversation; `q` on either closes the board.
+- **Inside a terminal of the Herdr app**: the same. The board starts as another terminal of
+  your tab, and your terminal shows the conversation; `q` on either closes the board.
 - **Rex**, when it is installed and its server is running: a Rex session `chief-<slug>`.
 - **tmux**, when you run `chief up` inside tmux: a new window `chief-<slug>` in your current
   session, the pane on the left and the board on the right.

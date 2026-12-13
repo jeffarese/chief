@@ -35,6 +35,9 @@ fn the_wizard_creates_trusts_and_opens_the_project() {
             "TMUX_PANE",
             "REX_SESSION",
             "REX_BLOCK",
+            "HERDR_ENV",
+            "HERDR_PANE_ID",
+            "HC_TERMINAL_ID",
         ] {
             std::env::remove_var(k);
         }

@@ -331,9 +331,13 @@ impl Home {
             // Tests run outside tmux unless they say otherwise, even when cargo runs inside it.
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
-            // A run from inside a Rex block would open the board beside it.
+            // A run from inside a Rex block, a herdr pane or a Herdr terminal would open the
+            // board beside it.
             .env_remove("REX_SESSION")
             .env_remove("REX_BLOCK")
+            .env_remove("HERDR_ENV")
+            .env_remove("HERDR_PANE_ID")
+            .env_remove("HC_TERMINAL_ID")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

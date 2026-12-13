@@ -153,8 +153,8 @@ pub enum OnQuit {
     Nothing,
     /// The pane is the `main` block of the layout `chief up` opened: a `q` closes that layout.
     Layout,
-    /// The pane runs in the user's own Rex block, beside this board block (§9): closed when the
-    /// pane ends, the user's block goes back to its shell.
+    /// The pane runs in the user's own Rex block, herdr pane or Herdr terminal, beside this board
+    /// (§9): closed when the pane ends, the user's terminal goes back to its shell.
     Board(BlockRef),
 }
 
@@ -202,7 +202,9 @@ pub fn run(project: &str, on_quit: OnQuit) -> Result<()> {
         }
         // Even after a hangup (the user closed this block): a board beside nothing is no use.
         OnQuit::Board(board) => {
-            let closed = if crate::mux::herdr::board_pane(board).is_some() {
+            let closed = if crate::mux::hc::board_terminal(board).is_some() {
+                crate::mux::hc::Hc::for_close().close(board)
+            } else if crate::mux::herdr::board_pane(board).is_some() {
                 crate::mux::herdr::Herdr::for_close().close(board)
             } else {
                 Rex::from_env().close_block(board)

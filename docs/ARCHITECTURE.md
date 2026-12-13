@@ -1702,6 +1702,17 @@ any two terminals or splits work. `chief up` opens it for the user with the firs
    board …` into its shell, so `q` on the board closes its pane. The board's id is
    `herdr:<pane id>`, which tells `OnQuit::Board` (and `chief pane --board`) to close it with
    `herdr pane close` rather than through Rex. `CHIEF_HERDR_BIN` overrides the binary.
+
+   Inside a terminal of the Herdr app (`HC_TERMINAL_ID`, outside tmux), on a terminal, the same,
+   checked next (`src/mux/hc.rs`, not a `Mux` either). The app's terminals run in herdr-core
+   (`hc`), and one labelled `herdr.space` and `herdr.tab` shows in that tab in every Herdr
+   window. `hc get <terminal> --json` finds this terminal's space and tab (or its nearest
+   parent's); `hc ls --json --label chief.board=<slug>` with those two labels finds a board to
+   reuse; else `hc run --bg --json --no-parent --no-notify --rm` starts `chief board …` with the
+   three labels, the project folder as cwd and this process's `PATH` (the core starts terminals
+   with its own). `--rm` removes it when the board ends, so `q` on it closes its pane. The
+   board's id is `hc:<address>`, which `OnQuit::Board` ends with `hc kill`. `CHIEF_HC_BIN`
+   overrides the binary.
 1. Rex, when `rex list --json` succeeds (installed, server running): the Rex session below.
 2. tmux, when `$TMUX` is set (chief runs inside tmux): a tmux window, below.
 3. Neither, on a terminal: the built-in layout (below), in this terminal: `up_with` returns

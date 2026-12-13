@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use chief::db::{self, SessionRow};
 use chief::state::Role;
 use common::pty::{Pane, gone, wait_for};
-use common::{Home, agent};
+use common::{Fake, Home, agent};
 use serde_json::json;
 
 const COORD: &str = "chief-demo";
@@ -282,6 +282,80 @@ fn up_in_a_rex_block_shows_the_conversation_there() {
         "only the board closed"
     );
     assert!(home.rex.calls_of("kill").is_empty());
+}
+
+/// `chief up` in a terminal of the Herdr app: the board starts as another terminal of the same
+/// tab, the conversation shows in this one, and quitting ends only the board.
+#[test]
+fn up_in_a_herdr_terminal_shows_the_conversation_there() {
+    let home = Home::new();
+    let conn = home.db();
+    home.register("demo");
+    let mut row = SessionRow::new(COORD, "demo", Role::Coordinator, 1);
+    row.short_id = Some("c0".into());
+    row.session_id = Some("c0-sid".into());
+    db::insert_session(&conn, &row).unwrap();
+    home.fake
+        .set(
+            "agents.stdout",
+            &json!([agent("c0", "c0-sid", COORD, "done", Some(4001))]).to_string(),
+        )
+        .set("version.stdout", "2.1.316 (Claude Code)\n")
+        .set("attach.sleep", "1.2");
+    let hc = Fake::named("hc");
+    hc.set(
+        "get.stdout",
+        r#"{"address":"t5","labels":{"herdr.space":"sp1","herdr.tab":"tb1"},"parent":null}"#,
+    )
+    .set("ls.stdout", r#"{"terminals":[]}"#)
+    .set("run.stdout", r#"{"address":"t9","state":"live"}"#);
+    let bin = hc.bin();
+
+    let mut pane = Pane::spawn(
+        &home,
+        &["up", "demo"],
+        &[
+            ("HC_TERMINAL_ID", "t5"),
+            ("CHIEF_HC_BIN", bin.to_str().unwrap()),
+        ],
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while attach_call(&home, "c0").is_none() {
+        if Instant::now() > deadline || pane.child.try_wait().unwrap().is_some() {
+            panic!(
+                "no attach; output: {}\nclaude calls: {:?}\nhc calls: {:?}",
+                String::from_utf8_lossy(&pane.output()),
+                home.fake.calls(),
+                hc.calls()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let runs = hc.calls_of("run");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let run = runs[0].join(" ");
+    assert!(
+        run.starts_with("run --bg --json --no-parent --no-notify --rm --cwd "),
+        "{run}"
+    );
+    assert!(
+        run.contains("--label herdr.space=sp1 --label herdr.tab=tb1 --label chief.board=demo --"),
+        "{run}"
+    );
+    assert!(run.ends_with("board --project demo"), "{run}");
+    assert!(home.rex.calls_of("run").is_empty(), "nothing in Rex");
+    assert!(home.rex.calls_of("new").is_empty(), "nothing in Rex");
+
+    wait_for("left", || pane.says("close chief and its board"));
+    std::thread::sleep(Duration::from_millis(400));
+    pane.send("q");
+    let status = pane.exited().expect("q quits");
+    assert!(status.success(), "{status:?}");
+    assert_eq!(
+        hc.calls_of("kill"),
+        [vec!["kill", "t9", "--json"]],
+        "only the board ended"
+    );
 }
 
 /// Ctrl+Q while Claude has the keys quits at once, in the user's own Rex block: attach is ended
